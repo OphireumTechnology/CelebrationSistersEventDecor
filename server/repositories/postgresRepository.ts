@@ -499,6 +499,10 @@ export async function runPostgresTransaction<T>(
   buildSeed: () => DatabaseSchema,
   normalize: (raw: DatabaseSchema) => DatabaseSchema,
   fn: (db: DatabaseSchema) => Promise<T> | T,
+  options?: {
+    useDatabaseClock?: boolean;
+    receiveTransactionClock?: (clock: () => Promise<number>) => void;
+  },
 ): Promise<T> {
   const pool = getPgPool();
   const client = await pool.connect();
@@ -521,6 +525,15 @@ export async function runPostgresTransaction<T>(
     );
 
     const db = normalize(locked.rows[0]?.payload ?? buildSeed());
+    if (options?.useDatabaseClock) {
+      // Keep the authoritative clock attached to this transaction and client.
+      options.receiveTransactionClock?.(async () => {
+        const result = await client.query<{ now_ms: string }>(
+          'SELECT (EXTRACT(EPOCH FROM transaction_timestamp()) * 1000)::bigint::text AS now_ms',
+        );
+        return Number(result.rows[0].now_ms);
+      });
+    }
     const result = await fn(db);
 
     await client.query(
