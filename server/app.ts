@@ -2467,6 +2467,21 @@ export function createApp(options: CreateAppOptions = {}) {
     }
 
     const { db: preflightDb, ctx } = await getAuth(req);
+    // This endpoint permits anonymous proposals, but must never silently
+    // downgrade an explicitly supplied, now-invalid session to a guest.
+    // Otherwise a deleted account's bearer credential can be replayed as
+    // an anonymous request after the mid-flight authorization check fails.
+    const presentedCredential =
+      /^Bearer\s+\S+/i.test(req.header('authorization') || '') ||
+      /(?:^|;\s*)cs_session=/.test(req.headers.cookie || '');
+    if (presentedCredential && ctx.session.role === 'guest') {
+      const code = 'AI_AUTHORIZATION_CHANGED';
+      const message = 'Your session is no longer valid. Sign in again before continuing.';
+      return res.status(403).json({
+        success: false, error: message, code, retryable: false, requestId,
+        errorDetail: { code, message, retryable: false },
+      });
+    }
     // Reject invalid or inactive authenticated contexts before
     // joining an existing operation or invoking the AI provider.
     if (ctx.spoofAttemptDetected || ctx.accountStatus !== 'active') {
